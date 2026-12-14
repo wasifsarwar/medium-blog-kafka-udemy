@@ -36,6 +36,12 @@ public class UdemyRESTClientTest {
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/reviews", exchange -> {
             String query = exchange.getRequestURI().getRawQuery();
+            if (exchange.getRequestURI().getPath().equals("/reviews")) {
+                exchange.getResponseHeaders().set("Location", "/reviews/?" + query);
+                exchange.sendResponseHeaders(301, -1);
+                exchange.close();
+                return;
+            }
             int page = Integer.parseInt(query.split("&")[0].split("=")[1]);
             int size = Integer.parseInt(query.split("&")[1].split("=")[1]);
             JSONArray results = new JSONArray();
@@ -68,13 +74,14 @@ public class UdemyRESTClientTest {
     }
 
     @Test
-    public void apiCallIsSuccessful() throws IOException {
+    public void followsCanonicalRedirectAndSortsResults() throws IOException {
         ReviewApiResponse response = udemyRESTClient.reviewApi( 3, 2);
-        assertTrue(response.getCount() > 0);
+        assertEquals(Integer.valueOf(9), response.getCount());
         assertTrue(response.getNext() != null);
         assertTrue(response.getPrevious() != null);
         List<Review> reviews = response.getReviewList();
-        assertTrue(reviews.size() == 3);
+        assertEquals(3, reviews.size());
+        assertEquals(4L, reviews.get(0).getId());
         // here we test the sort order
         assertTrue(reviews.get(0).getCreated().isBefore(reviews.get(1).getCreated()));
     }

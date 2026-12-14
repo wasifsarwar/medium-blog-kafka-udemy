@@ -28,5 +28,6 @@ jobs:
             jar tf "$artifact" > "$RUNNER_TEMP/classes"
             grep -Fx 'org/apache/avro/Schema.class' "$RUNNER_TEMP/classes"
             grep -Fx 'org/apache/kafka/clients/producer/KafkaProducer.class' "$RUNNER_TEMP/classes"
+            unzip -p "$artifact" application.conf | cmp - "$module/src/main/resources/application.conf"
             unzip -p "$artifact" META-INF/MANIFEST.MF | grep '^Main-Class:'
           done

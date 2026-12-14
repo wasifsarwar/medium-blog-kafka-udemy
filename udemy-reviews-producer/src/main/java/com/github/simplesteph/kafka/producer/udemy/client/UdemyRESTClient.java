@@ -22,6 +22,7 @@ import java.util.List;
 public class UdemyRESTClient {
 
     private final HttpClient client = HttpClient.newBuilder()
+            .followRedirects(HttpClient.Redirect.NORMAL)
             .connectTimeout(Duration.ofSeconds(10)).build();
     private final URI endpoint;
     private final int pageSize;
