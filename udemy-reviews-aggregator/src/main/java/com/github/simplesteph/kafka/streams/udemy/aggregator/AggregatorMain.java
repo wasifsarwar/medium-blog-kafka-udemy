@@ -2,6 +2,7 @@ package com.github.simplesteph.kafka.streams.udemy.aggregator;
 
 import com.github.simplesteph.avro.udemy.CourseStatistic;
 import com.github.simplesteph.avro.udemy.Review;
+import com.github.simplesteph.kafka.producer.udemy.AvroRecordTypes;
 import com.typesafe.config.ConfigFactory;
 import io.confluent.kafka.serializers.KafkaAvroSerializerConfig;
 import io.confluent.kafka.streams.serdes.avro.SpecificAvroSerde;
@@ -32,6 +33,7 @@ public class AggregatorMain {
     }
 
     AggregatorMain() {
+        AvroRecordTypes.configure();
         appConfig = new AppConfig(ConfigFactory.load());
     }
 

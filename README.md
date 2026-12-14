@@ -3,29 +3,34 @@ This is the source code supporting the blog post:
 
 <https://medium.com/@stephane.maarek/how-to-use-apache-kafka-to-transform-a-batch-pipeline-into-a-real-time-one-831b48a6ad85>
 
-# Building 
+# Building
+
+Use JDK 17 or 21 and Maven 3.9. Run `mvn clean verify` from the repository root to generate Avro records, run the tests and package all three applications. Tests use a local HTTP fixture, Kafka Streams' test driver and a mock Schema Registry.
+
+For the live demo, use a current Kafka cluster with Schema Registry. The original Kafka 0.11 and Confluent Platform 3.3 environment is incompatible with Kafka 4 clients. Configure single-broker transaction and internal topic replication for local development. The optional PostgreSQL sink requires the JDBC connector. Running the producer against Udemy still requires access to the external API.
+
 
 All the instructions are in [run.sh](run.sh)
 ```bash
-# Download Confluent Platform 3.3.0 https://www.confluent.io/download/
-# Unzip and add confluent-3.3.0/bin to your PATH
+# Install JDK 17 or 21, Maven 3.9, Confluent Platform 8.3 and the Confluent CLI.
+# Add the platform bin directory to PATH and set CONFLUENT_HOME.
 
 # Download and install Docker for Mac / Windows / Linux and do
-docker-compose up -d
+docker compose up -d
 # Alternatively start postgres manually on your laptop at port 5432 and username/password = postgres/postgres
 
 # Start the Confluent platform using the Confluent CLI
-confluent start
+confluent local services start
 
 # Create all the topics we're going to use for this demo
-kafka-topics --create --topic udemy-reviews --partitions 3 --replication-factor 1 --zookeeper localhost:2181
-kafka-topics --create --topic udemy-reviews-valid --partitions 3 --replication-factor 1 --zookeeper localhost:2181
-kafka-topics --create --topic udemy-reviews-fraud --partitions 3 --replication-factor 1 --zookeeper localhost:2181
-kafka-topics --create --topic long-term-stats --partitions 3 --replication-factor 1 --zookeeper localhost:2181
-kafka-topics --create --topic recent-stats --partitions 3 --replication-factor 1 --zookeeper localhost:2181
+kafka-topics --create --topic udemy-reviews --partitions 3 --replication-factor 1 --bootstrap-server localhost:9092
+kafka-topics --create --topic udemy-reviews-valid --partitions 3 --replication-factor 1 --bootstrap-server localhost:9092
+kafka-topics --create --topic udemy-reviews-fraud --partitions 3 --replication-factor 1 --bootstrap-server localhost:9092
+kafka-topics --create --topic long-term-stats --partitions 3 --replication-factor 1 --bootstrap-server localhost:9092
+kafka-topics --create --topic recent-stats --partitions 3 --replication-factor 1 --bootstrap-server localhost:9092
 
 # Build and package the different project components (make sure you have maven installed)
-mvn clean package
+mvn clean verify
 ```
 
 # Running

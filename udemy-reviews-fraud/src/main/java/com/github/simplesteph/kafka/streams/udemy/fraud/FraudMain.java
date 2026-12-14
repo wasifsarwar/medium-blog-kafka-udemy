@@ -1,11 +1,11 @@
 package com.github.simplesteph.kafka.streams.udemy.fraud;
 
 import com.github.simplesteph.avro.udemy.Review;
+import com.github.simplesteph.kafka.producer.udemy.AvroRecordTypes;
 import com.typesafe.config.ConfigFactory;
 import io.confluent.kafka.serializers.KafkaAvroSerializerConfig;
 import io.confluent.kafka.streams.serdes.avro.SpecificAvroSerde;
 import org.apache.kafka.clients.consumer.ConsumerConfig;
-import org.apache.kafka.common.serialization.Serde;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.common.utils.Utils;
 import org.apache.kafka.streams.KafkaStreams;
@@ -30,6 +30,7 @@ public class FraudMain {
     }
 
     FraudMain() {
+        AvroRecordTypes.configure();
         appConfig = new AppConfig(ConfigFactory.load());
     }
 

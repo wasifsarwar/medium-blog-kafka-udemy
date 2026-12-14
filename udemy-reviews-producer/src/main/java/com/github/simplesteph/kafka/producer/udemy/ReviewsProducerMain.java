@@ -26,6 +26,7 @@ public class ReviewsProducerMain {
     }
 
     private ReviewsProducerMain() {
+        AvroRecordTypes.configure();
         AppConfig appConfig = new AppConfig(ConfigFactory.load());
         latch = new CountDownLatch(2);
         executor = Executors.newFixedThreadPool(2);

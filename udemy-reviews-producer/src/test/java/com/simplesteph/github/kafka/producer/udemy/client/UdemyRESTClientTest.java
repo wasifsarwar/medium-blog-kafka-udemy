@@ -2,6 +2,7 @@ package com.simplesteph.github.kafka.producer.udemy.client;
 
 import com.github.simplesteph.avro.udemy.Course;
 import com.github.simplesteph.avro.udemy.Review;
+import com.github.simplesteph.kafka.producer.udemy.AvroRecordTypes;
 import com.github.simplesteph.avro.udemy.User;
 import com.github.simplesteph.kafka.producer.udemy.client.UdemyRESTClient;
 import com.github.simplesteph.kafka.producer.udemy.model.ReviewApiResponse;
@@ -31,6 +32,7 @@ public class UdemyRESTClientTest {
 
     @Before
     public void setUp() throws IOException {
+        AvroRecordTypes.configure();
         server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         server.createContext("/reviews", exchange -> {
             String query = exchange.getRequestURI().getRawQuery();
