@@ -3,7 +3,7 @@ package com.github.simplesteph.kafka.producer.udemy.runnable;
 import com.github.simplesteph.avro.udemy.Review;
 import com.github.simplesteph.kafka.producer.udemy.AppConfig;
 import com.github.simplesteph.kafka.producer.udemy.client.UdemyRESTClient;
-import org.apache.http.HttpException;
+import java.io.IOException;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -45,7 +45,7 @@ public class ReviewsFetcherThread implements Runnable {
                             reviewsQueue.put(review);
                         }
                     }
-                } catch (HttpException e) {
+                } catch (IOException e) {
                     e.printStackTrace();
                     Thread.sleep(500);
                 } finally {
@@ -62,7 +62,6 @@ public class ReviewsFetcherThread implements Runnable {
 
     private void close() {
         log.info("Closing");
-        udemyRESTClient.close();
         latch.countDown();
         log.info("Closed");
     }

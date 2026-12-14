@@ -2,25 +2,25 @@
 
 ### SETUP
 
-# Download Confluent Platform 3.3.0 https://www.confluent.io/download/
-# Unzip and add confluent-3.3.0/bin to your PATH
+# Install JDK 17 or 21, Maven 3.9, Confluent Platform 8.3 and the Confluent CLI.
+# Add the platform bin directory to PATH and set CONFLUENT_HOME.
 
 # Download and install Docker for Mac / Windows / Linux and do
-docker-compose up -d
+docker compose up -d
 # Alternatively start postgres manually on your laptop at port 5432 and username/password = postgres/postgres
 
 # Start the Confluent platform using the Confluent CLI
-confluent start
+confluent local services start
 
 # Create all the topics we're going to use for this demo
-kafka-topics --create --topic udemy-reviews --partitions 3 --replication-factor 1 --zookeeper localhost:2181
-kafka-topics --create --topic udemy-reviews-valid --partitions 3 --replication-factor 1 --zookeeper localhost:2181
-kafka-topics --create --topic udemy-reviews-fraud --partitions 3 --replication-factor 1 --zookeeper localhost:2181
-kafka-topics --create --topic long-term-stats --partitions 3 --replication-factor 1 --zookeeper localhost:2181
-kafka-topics --create --topic recent-stats --partitions 3 --replication-factor 1 --zookeeper localhost:2181
+kafka-topics --create --topic udemy-reviews --partitions 3 --replication-factor 1 --bootstrap-server localhost:9092
+kafka-topics --create --topic udemy-reviews-valid --partitions 3 --replication-factor 1 --bootstrap-server localhost:9092
+kafka-topics --create --topic udemy-reviews-fraud --partitions 3 --replication-factor 1 --bootstrap-server localhost:9092
+kafka-topics --create --topic long-term-stats --partitions 3 --replication-factor 1 --bootstrap-server localhost:9092
+kafka-topics --create --topic recent-stats --partitions 3 --replication-factor 1 --bootstrap-server localhost:9092
 
 # Build and package the different project components (make sure you have maven installed)
-mvn clean package
+mvn clean verify
 
 ### PLAYING
 
@@ -67,7 +67,7 @@ java -jar udemy-reviews-aggregator/target/uber-udemy-reviews-aggregator-1.0-SNAP
 ## Step 4: Kafka Connect
 
 # Load the recent and long term stats into Postgres using Kafka Connect Sink!
-confluent load SinkTopics -d kafka-connectors/SinkTopicsInPostgres.properties
+confluent local services connect connector load SinkTopics --config kafka-connectors/SinkTopicsInPostgres.properties
 
 ## Step 5: Play some more
 
@@ -84,5 +84,5 @@ java -jar udemy-reviews-producer/target/uber-udemy-reviews-producer-1.0-SNAPSHOT
 
 
 ## Step 6: Clean up
-docker-compose down
-confluent destroy
+docker compose down
+confluent local services stop

@@ -11,7 +11,7 @@ public class ReviewTimestampExtractor implements TimestampExtractor {
         long timestamp = -1;
         final Review review = (Review) record.value();
         if (review != null) {
-            timestamp = review.getCreated().getMillis();
+            timestamp = review.getCreated().toEpochMilli();
         }
         if (timestamp < 0) {
             // Invalid timestamp!  Attempt to estimate a new timestamp,
