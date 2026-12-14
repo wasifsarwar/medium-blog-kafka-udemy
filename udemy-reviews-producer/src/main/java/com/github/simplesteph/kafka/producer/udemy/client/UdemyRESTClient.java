@@ -4,16 +4,15 @@ import com.github.simplesteph.avro.udemy.Course;
 import com.github.simplesteph.avro.udemy.Review;
 import com.github.simplesteph.avro.udemy.User;
 import com.github.simplesteph.kafka.producer.udemy.model.ReviewApiResponse;
-import com.mashape.unirest.http.HttpResponse;
-import com.mashape.unirest.http.JsonNode;
-import com.mashape.unirest.http.Unirest;
-import com.mashape.unirest.http.exceptions.UnirestException;
-import org.apache.http.HttpException;
-import org.joda.time.DateTime;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.IOException;
+import java.net.URI;
+import java.net.http.HttpClient;
+import java.net.http.HttpRequest;
+import java.net.http.HttpResponse;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -22,23 +21,27 @@ import java.util.List;
 
 public class UdemyRESTClient {
 
-    private Integer count;
-    private String courseId;
+    private final HttpClient client = HttpClient.newBuilder()
+            .connectTimeout(Duration.ofSeconds(10)).build();
+    private final URI endpoint;
+    private final int pageSize;
     private Integer nextPage;
-    private final Integer pageSize;
 
     public UdemyRESTClient(String courseId, Integer pageSize) {
+        this(URI.create("https://www.udemy.com/api-2.0/courses/" + courseId + "/reviews"), pageSize);
+    }
+
+    public UdemyRESTClient(URI endpoint, int pageSize) {
+        this.endpoint = endpoint;
         this.pageSize = pageSize;
-        this.courseId = courseId;
     }
 
-    private void init() throws HttpException {
-        count = reviewApi(1, 1).getCount();
-        // we fetch from the last page
-        nextPage = count / pageSize + 1;
+    private void init() throws IOException {
+        int count = reviewApi(1, 1).getCount();
+        nextPage = (count + pageSize - 1) / pageSize;
     }
 
-    public List<Review> getNextReviews() throws HttpException {
+    public List<Review> getNextReviews() throws IOException {
         if (nextPage == null) init();
         if (nextPage >= 1) {
             List<Review> result = reviewApi(pageSize, nextPage).getReviewList();
@@ -49,29 +52,21 @@ public class UdemyRESTClient {
         }
     }
 
-    public ReviewApiResponse reviewApi(Integer pageSize, Integer page) throws HttpException {
-        String url = "https://www.udemy.com/api-2.0/courses/" + courseId + "/reviews";
-        HttpResponse<JsonNode> jsonResponse = null;
+    public ReviewApiResponse reviewApi(Integer pageSize, Integer page) throws IOException {
+        URI url = URI.create(endpoint + "?page=" + page + "&page_size=" + pageSize
+                + "&fields%5Bcourse_review%5D=%40default%2Ccourse");
+        HttpRequest request = HttpRequest.newBuilder(url).timeout(Duration.ofSeconds(30)).build();
         try {
-            jsonResponse = Unirest.get(url)
-                    .queryString("page", page)
-                    .queryString("page_size", pageSize)
-                    .queryString("fields[course_review]", "@default,course")
-                    .asJson();
-        } catch (UnirestException e) {
-            throw new HttpException(e.getMessage());
-        }
-
-        if (jsonResponse.getStatus() == 200) {
-            JSONObject body = jsonResponse.getBody().getObject();
-            Integer count = body.getInt("count");
-            String next = body.optString("next");
-            String previous = body.optString("previous");
-            List<Review> reviews = this.convertResults(body.getJSONArray("results"));
-            ReviewApiResponse reviewApiResponse = new ReviewApiResponse(count, next, previous, reviews);
-            return reviewApiResponse;
-        } else {
-            throw new HttpException("Udemy API Unavailable");
+            HttpResponse<String> response = client.send(request, HttpResponse.BodyHandlers.ofString());
+            if (response.statusCode() != 200) {
+                throw new IOException("Udemy API returned HTTP " + response.statusCode());
+            }
+            JSONObject body = new JSONObject(response.body());
+            return new ReviewApiResponse(body.getInt("count"), body.optString("next"),
+                    body.optString("previous"), convertResults(body.getJSONArray("results")));
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IOException("Review request interrupted", e);
         }
     }
 
@@ -92,8 +87,8 @@ public class UdemyRESTClient {
         reviewBuilder.setId(reviewJson.getLong("id"));
         reviewBuilder.setRating(reviewJson.getBigDecimal("rating").toPlainString());
         reviewBuilder.setTitle(reviewJson.getString("content"));
-        reviewBuilder.setCreated(DateTime.parse(reviewJson.getString("created")));
-        reviewBuilder.setModified(DateTime.parse(reviewJson.getString("modified")));
+        reviewBuilder.setCreated(Instant.parse(reviewJson.getString("created")));
+        reviewBuilder.setModified(Instant.parse(reviewJson.getString("modified")));
         reviewBuilder.setUser(jsonToUser(reviewJson.getJSONObject("user")));
         reviewBuilder.setCourse(jsonToCourse(reviewJson.getJSONObject("course")));
         return reviewBuilder.build();
@@ -116,11 +111,4 @@ public class UdemyRESTClient {
         return courseBuilder.build();
     }
 
-    public void close() {
-        try {
-            Unirest.shutdown();
-        } catch (IOException e) {
-            e.printStackTrace();
-        }
-    }
 }

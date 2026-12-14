@@ -1,0 +1,32 @@
+name: Kafka applications
+on:
+  push:
+    branches: [master]
+  pull_request:
+    branches: [master]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: maven
+      - name: Build and test the full reactor
+        run: mvn --batch-mode --no-transfer-progress clean verify
+      - name: Check packaged applications
+        run: |
+          for module in udemy-reviews-{producer,fraud,aggregator}; do
+            artifact="$module/target/uber-$module-1.0-SNAPSHOT.jar"
+            jar tf "$artifact" > "$RUNNER_TEMP/classes"
+            grep -Fx 'org/apache/avro/Schema.class' "$RUNNER_TEMP/classes"
+            grep -Fx 'org/apache/kafka/clients/producer/KafkaProducer.class' "$RUNNER_TEMP/classes"
+            unzip -p "$artifact" META-INF/MANIFEST.MF | grep '^Main-Class:'
+          done

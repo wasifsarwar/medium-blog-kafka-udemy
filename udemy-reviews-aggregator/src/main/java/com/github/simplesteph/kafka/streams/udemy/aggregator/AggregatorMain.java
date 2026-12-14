@@ -9,8 +9,11 @@ import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.common.serialization.Serdes;
 import org.apache.kafka.streams.KafkaStreams;
 import org.apache.kafka.streams.StreamsConfig;
+import org.apache.kafka.streams.StreamsBuilder;
+import org.apache.kafka.streams.Topology;
 import org.apache.kafka.streams.kstream.*;
-import org.joda.time.DateTime;
+import java.time.Instant;
+import java.time.Duration;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -28,29 +31,29 @@ public class AggregatorMain {
         aggregatorMain.start();
     }
 
-    private AggregatorMain() {
+    AggregatorMain() {
         appConfig = new AppConfig(ConfigFactory.load());
     }
 
     private void start() {
         Properties config = getKafkaStreamsConfig();
-        KafkaStreams streams = createTopology(config);
+        KafkaStreams streams = new KafkaStreams(createTopology(config), config);
         streams.cleanUp();
         streams.start();
         Runtime.getRuntime().addShutdownHook(new Thread(streams::close));
     }
 
-    private Properties getKafkaStreamsConfig() {
+    Properties getKafkaStreamsConfig() {
         Properties config = new Properties();
         config.put(StreamsConfig.APPLICATION_ID_CONFIG, appConfig.getApplicationId());
         config.put(StreamsConfig.BOOTSTRAP_SERVERS_CONFIG, appConfig.getBootstrapServers());
         config.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
 
         // we disable the cache to demonstrate all the "steps" involved in the transformation - not recommended in prod
-        config.put(StreamsConfig.CACHE_MAX_BYTES_BUFFERING_CONFIG, "0");
+        config.put(StreamsConfig.STATESTORE_CACHE_MAX_BYTES_CONFIG, "0");
 
         // Exactly once processing!!
-        config.put(StreamsConfig.PROCESSING_GUARANTEE_CONFIG, StreamsConfig.EXACTLY_ONCE);
+        config.put(StreamsConfig.PROCESSING_GUARANTEE_CONFIG, StreamsConfig.EXACTLY_ONCE_V2);
 
         config.put(StreamsConfig.DEFAULT_KEY_SERDE_CLASS_CONFIG, Serdes.StringSerde.class);
         config.put(StreamsConfig.DEFAULT_VALUE_SERDE_CLASS_CONFIG, SpecificAvroSerde.class);
@@ -59,32 +62,34 @@ public class AggregatorMain {
         return config;
     }
 
-    private KafkaStreams createTopology(Properties config) {
+    Topology createTopology(Properties config) {
 
         // define a few serdes that will be useful to us later
         SpecificAvroSerde<Review> reviewSpecificAvroSerde = new SpecificAvroSerde<>();
-        reviewSpecificAvroSerde.configure(Collections.singletonMap(KafkaAvroSerializerConfig.SCHEMA_REGISTRY_URL_CONFIG, appConfig.getSchemaRegistryUrl()), false);
+        reviewSpecificAvroSerde.configure(Collections.singletonMap(KafkaAvroSerializerConfig.SCHEMA_REGISTRY_URL_CONFIG, config.getProperty(KafkaAvroSerializerConfig.SCHEMA_REGISTRY_URL_CONFIG)), false);
         SpecificAvroSerde<CourseStatistic> courseStatisticSpecificAvroSerde = new SpecificAvroSerde<>();
-        courseStatisticSpecificAvroSerde.configure(Collections.singletonMap(KafkaAvroSerializerConfig.SCHEMA_REGISTRY_URL_CONFIG, appConfig.getSchemaRegistryUrl()), false);
+        courseStatisticSpecificAvroSerde.configure(Collections.singletonMap(KafkaAvroSerializerConfig.SCHEMA_REGISTRY_URL_CONFIG, config.getProperty(KafkaAvroSerializerConfig.SCHEMA_REGISTRY_URL_CONFIG)), false);
         Serdes.LongSerde longSerde = new Serdes.LongSerde();
         Serdes.StringSerde stringSerde = new Serdes.StringSerde();
 
 
-        KStreamBuilder builder = new KStreamBuilder();
+        StreamsBuilder builder = new StreamsBuilder();
 
 
         // we build our stream with a timestamp extractor
-        KStream<String, Review> validReviews = builder.stream( new ReviewTimestampExtractor(), longSerde, reviewSpecificAvroSerde,  appConfig.getValidTopicName())
-                .selectKey(((key, review) -> review.getCourse().getId().toString()));
+        KStream<String, Review> validReviews = builder
+                .stream(appConfig.getValidTopicName(), Consumed.with(longSerde, reviewSpecificAvroSerde)
+                        .withTimestampExtractor(new ReviewTimestampExtractor()))
+                .selectKey((key, review) -> Long.toString(review.getCourse().getId()));
 
         // we build a long term topology (since inception)
         KTable<String, CourseStatistic> longTermCourseStats =
-                validReviews.groupByKey().aggregate(
+                validReviews.groupByKey(Grouped.with(stringSerde, reviewSpecificAvroSerde)).aggregate(
                         this::emptyStats,
                         this::reviewAggregator,
-                        courseStatisticSpecificAvroSerde
+                        Materialized.with(stringSerde, courseStatisticSpecificAvroSerde)
                 );
-        longTermCourseStats.toStream().to(stringSerde, courseStatisticSpecificAvroSerde, appConfig.getLongTermStatsStatsTopicName());
+        longTermCourseStats.toStream().to(appConfig.getLongTermStatsStatsTopicName(), Produced.with(stringSerde, courseStatisticSpecificAvroSerde));
 
         // we build a 90 days average
 
@@ -92,15 +97,17 @@ public class AggregatorMain {
         // the windows are aligned with epoch
         long windowSizeMs = TimeUnit.DAYS.toMillis(91);
         long advanceMs = TimeUnit.DAYS.toMillis(1);
-        TimeWindows timeWindows = TimeWindows.of(windowSizeMs).advanceBy(advanceMs);
+        TimeWindows timeWindows = TimeWindows.ofSizeWithNoGrace(Duration.ofMillis(windowSizeMs))
+                .advanceBy(Duration.ofMillis(advanceMs));
 
         KTable<Windowed<String>, CourseStatistic> windowedCourseStatisticKTable = validReviews
                 .filter((k, review) -> !isReviewExpired(review, windowSizeMs)) //recent reviews
-                .groupByKey().aggregate(
+                .groupByKey(Grouped.with(stringSerde, reviewSpecificAvroSerde))
+                .windowedBy(timeWindows)
+                .aggregate(
                         this::emptyStats,
                         this::reviewAggregator,
-                        timeWindows,
-                        courseStatisticSpecificAvroSerde
+                        Materialized.with(stringSerde, courseStatisticSpecificAvroSerde)
                 );
 
         KStream<String, CourseStatistic> recentStats = windowedCourseStatisticKTable
@@ -110,40 +117,11 @@ public class AggregatorMain {
                 .peek(((key, value) -> log.info(value.toString())))
                 .selectKey((k, v) -> k.key());
 
-        recentStats.to(stringSerde, courseStatisticSpecificAvroSerde, appConfig.getRecentStatsTopicName());
+        recentStats.to(appConfig.getRecentStatsTopicName(), Produced.with(stringSerde, courseStatisticSpecificAvroSerde));
 
-
-        // for learning purposes: Using the lower level API (uncomment the code)
-//        // Create a state store manually.
-//        // It will contain only the most recent reviews
-//        StateStoreSupplier recentReviewsStore = Stores.create("RecentReviewsStore")
-//                .withKeys(Serdes.Long())
-//                .withValues(reviewSpecificAvroSerde)
-//                // back it up in RocksDB
-//                .persistent()
-//                .build();
-//
-//        // add the store to the topology so it can be referenced
-//        builder.addStateStore(recentReviewsStore);
-//
-//        Long timeToKeepAReview = TimeUnit.DAYS.toMillis(90);
-//        KStream<String, Review> recentReviews =
-//                validReviews.transform(new RecentReviewsTransformerSupplier(timeToKeepAReview, recentReviewsStore.name()),
-//                                        recentReviewsStore.name());
-//
-//
-//        // we build a long term topology (since inception)
-//        KTable<String, CourseStatistic> recentCourseStats = recentReviews.groupByKey().aggregate(
-//                this::emptyStats,
-//                this::reviewAggregator,
-//                courseStatisticSpecificAvroSerde
-//        );
-//
-//        recentCourseStats.toStream()
-//                .peek(((key, value) -> log.info(value.toString())))
-//                .to(stringSerde, courseStatisticSpecificAvroSerde, appConfig.getRecentStatsTopicName() + "-low-api");
-
-        return new KafkaStreams(builder, config);
+        // The optional deduplicating processor can be attached with KStream.process
+        // and a persistent review store registered on this builder.
+        return builder.build();
     }
 
     private boolean keepCurrentWindow(Windowed<String> window, long advanceMs) {
@@ -153,11 +131,11 @@ public class AggregatorMain {
     }
 
     private Boolean isReviewExpired(Review review, Long maxTime) {
-        return review.getCreated().getMillis() + maxTime < System.currentTimeMillis();
+        return review.getCreated().toEpochMilli() + maxTime < System.currentTimeMillis();
     }
 
     private CourseStatistic emptyStats() {
-        return CourseStatistic.newBuilder().setLastReviewTime(new DateTime(0L)).build();
+        return CourseStatistic.newBuilder().setLastReviewTime(Instant.EPOCH).build();
     }
 
     private CourseStatistic reviewAggregator(String courseId, Review newReview, CourseStatistic currentStats) {
@@ -192,7 +170,7 @@ public class AggregatorMain {
                 break;
         }
         Long newCount = courseStatisticBuilder.getCountReviews() + incOrDec;
-        Double newSumRating = courseStatisticBuilder.getSumRating() + new Double(newReview.getRating().toString());
+        Double newSumRating = courseStatisticBuilder.getSumRating() + Double.parseDouble(reviewRating);
         Double newAverageRating = newSumRating / newCount;
 
         courseStatisticBuilder.setCountReviews(newCount);
@@ -204,7 +182,7 @@ public class AggregatorMain {
         return courseStatisticBuilder.build();
     }
 
-    private DateTime latest(DateTime a, DateTime b)
+    private Instant latest(Instant a, Instant b)
     {
         return a.isAfter(b) ? a : b;
     }
